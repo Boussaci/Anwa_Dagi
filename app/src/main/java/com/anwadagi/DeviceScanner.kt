@@ -6,6 +6,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.ConnectException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -35,17 +36,17 @@ object DeviceScanner {
     suspend fun scan(network: LocalNetwork): List<Device> = withContext(Dispatchers.IO) {
         val hosts = hostsOf(network)
 
-        coroutineScope {
-            hosts.map { ip -> async { probe(ip) } }.awaitAll()
-        }
+        // Un appareil qui répond (même par un refus de connexion) est compté comme présent.
+        val responded = coroutineScope {
+            hosts.map { ip -> async { ip to probe(ip) } }.awaitAll()
+        }.filter { it.second }.map { it.first }.toSet()
 
         val arp = readArp()
-        val alive = hosts.filter { arp.containsKey(it) } + listOfNotNull(
-            network.ip.takeIf { arp.containsKey(it) },
-        )
+        val alive = (responded + hosts.filter { arp.containsKey(it) } +
+            listOfNotNull(network.ip.takeIf { arp.containsKey(it) })).distinct()
 
         coroutineScope {
-            alive.distinct().map { ip ->
+            alive.map { ip ->
                 async { Device(ip = ip, mac = arp[ip], hostname = reverseName(ip)) }
             }.awaitAll()
         }.sortedBy { unsigned(ipToInt(it.ip)) }
@@ -75,15 +76,19 @@ object DeviceScanner {
         }.toMap()
     }.getOrDefault(emptyMap())
 
-    private fun probe(ip: String) {
+    /** Vrai si l'appareil répond : connexion acceptée, ou refusée (il est là, sans service sur ce port). */
+    private fun probe(ip: String): Boolean {
         for (port in PROBE_PORTS) {
             try {
                 Socket().use { it.connect(InetSocketAddress(ip, port), PROBE_TIMEOUT_MS) }
-                return
+                return true
+            } catch (_: ConnectException) {
+                return true
             } catch (_: Exception) {
-                // Pas de service sur ce port : on essaie le suivant. L'ARP est déjà sollicité.
+                // Pas de réponse sur ce port : on essaie le suivant.
             }
         }
+        return false
     }
 
     private fun reverseName(ip: String): String? = runCatching {
