@@ -3,9 +3,6 @@ name: Build Anwa Dagi
 on:
   push:
     branches: [main]
-    paths:
-      - '**/**'
-      - '.github/workflows/reseau.yml'
   workflow_dispatch:
 
 jobs:
@@ -24,8 +21,6 @@ jobs:
           gradle-version: '8.10.2'
 
       - name: Compiler l'APK
-        working-directory: .
-        
         run: gradle :app:assembleDebug --no-daemon
 
       - name: Publier l'APK
